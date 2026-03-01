@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>豐裡小學堂相簿</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.8/babel.min.js"></script>
+  
+  <style>
+    body { margin: 0; padding: 0; height: 100vh; overflow: hidden; }
+  </style>
+</head>
+<body class="bg-slate-900 text-slate-200">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    const IconWrapper = ({ children, className = "w-6 h-6" }) => (
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
+        {children}
+      </svg>
+    );
+
+    const ArrowLeft = (props) => <IconWrapper {...props}><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></IconWrapper>;
+    const RefreshCw = (props) => <IconWrapper {...props}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></IconWrapper>;
+    const Lock = (props) => <IconWrapper {...props}><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></IconWrapper>;
+    const Play = (props) => <IconWrapper {...props}><polygon points="5 3 19 12 5 21 5 3"/></IconWrapper>;
+    const Pause = (props) => <IconWrapper {...props}><rect width="4" height="16" x="6" y="4"/><rect width="4" height="16" x="14" y="4"/></IconWrapper>;
+    const Music = (props) => <IconWrapper {...props}><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></IconWrapper>;
+    const X = (props) => <IconWrapper {...props}><path d="M18 6 6 18"/><path d="m6 6 12 12"/></IconWrapper>;
+    const Save = (props) => <IconWrapper {...props}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></IconWrapper>;
+
+    const APP_CONFIG = {
+      apiUrl: "https://script.google.com/macros/s/AKfycbz2OfghNP2Y_Ew3XoohyrPB-s2MDvgbg3AftB0lP4MOvFfSd4C1XSa4OepEzS-kds0rEw/exec", 
+      apiToken: "8652183", 
+      appTitle: "豐裡小學堂相簿"
+    };
+
+    function App() {
+      const [view, setView] = useState('years'); 
+      const [yearsData, setYearsData] = useState([]);
+      const [photosData, setPhotosData] = useState([]);
+      const [currentYear, setCurrentYear] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(null);
+      const [lightboxPhoto, setLightboxPhoto] = useState(null);
+      const [dynamicConfig, setDynamicConfig] = useState({ musicUrl: "" });
+      
+      const [isPlaying, setIsPlaying] = useState(false);
+      const [slideSpeed, setSlideSpeed] = useState(3000);
+      const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+      const audioRef = useRef(null);
+
+      const [sortOrder, setSortOrder] = useState("asc");
+      const [passwordPrompt, setPasswordPrompt] = useState({ isOpen: false, targetYear: null, input: "", error: "" });
+
+      useEffect(() => {
+        if (APP_CONFIG.apiUrl.startsWith('https')) fetchInitData();
+      }, []);
+
+      const fetchAPI = async (action, params = {}) => {
+        setLoading(true);
+        try {
+          const q = new URLSearchParams({ action, token: APP_CONFIG.apiToken, ...params });
+          const res = await fetch(`${APP_CONFIG.apiUrl}?${q}`);
+          const json = await res.json();
+          if (json.status === 'error') throw new Error(json.message);
+          return json.data;
+        } catch (err) {
+          setError(err.message);
+          return null;
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const fetchInitData = async () => {
+        const data = await fetchAPI('getInitData');
+        if (data) {
+          setYearsData(data.years);
+          setDynamicConfig({ musicUrl: data.config.musicUrl });
+        }
+      };
+
+      const loadPhotos = async (year, password = "") => {
+        setCurrentYear(year);
+        const data = await fetchAPI('getPhotos', { year: year.year, password });
+        if (data) {
+          const all = data.flatMap(a => a.photos.map(p => ({ ...p, albumName: a.name })));
+          setPhotosData(all);
+          setView('photos');
+        }
+      };
+
+      const handleReverseBackup = async () => {
+        const res = await fetch(APP_CONFIG.apiUrl, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'backupCode', token: APP_CONFIG.apiToken, sourceCode: document.documentElement.outerHTML })
+        });
+        const json = await res.json();
+        alert(json.status === 'success' ? "備份成功" : "失敗");
+      };
+
+      const toggleMusic = () => {
+        if (isMusicPlaying) {
+          audioRef.current.pause();
+          setIsMusicPlaying(false);
+        } else {
+          audioRef.current.load();
+          audioRef.current.play().then(() => setIsMusicPlaying(true)).catch(() => alert("請點擊頁面後再播放音樂"));
+        }
+      };
+
+      const sortedPhotos = useMemo(() => {
+        return [...photosData].sort((a, b) => {
+          const tA = new Date(a.timestamp).getTime();
+          const tB = new Date(b.timestamp).getTime();
+          return sortOrder === 'asc' ? tA - tB : tB - tA;
+        });
+      }, [photosData, sortOrder]);
+
+      useEffect(() => {
+        let t;
+        if (isPlaying && lightboxPhoto && !lightboxPhoto.type.includes('video')) {
+          t = setInterval(() => {
+            const idx = sortedPhotos.findIndex(p => p.id === lightboxPhoto.id);
+            if (idx < sortedPhotos.length - 1) setLightboxPhoto(sortedPhotos[idx + 1]);
+            else setIsPlaying(false);
+          }, slideSpeed);
+        }
+        return () => clearInterval(t);
+      }, [isPlaying, lightboxPhoto, slideSpeed, sortedPhotos]);
+
+      const YearsView = () => (
+        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 overflow-y-auto max-h-full">
+          {yearsData.map(item => (
+            <div key={item.year} onClick={() => item.password ? setPasswordPrompt({ isOpen: true, targetYear: item, input: "", error: "" }) : loadPhotos(item)} className="bg-white rounded-xl shadow cursor-pointer overflow-hidden border">
+              <div className="aspect-video bg-gray-200 relative">
+                <img src={item.cover} className="w-full h-full object-cover" />
+                <div className="absolute inset-0 bg-black/30 flex items-end p-4">
+                  <h3 className="text-white text-2xl font-bold">{item.year}</h3>
+                </div>
+                {item.password && <Lock className="absolute top-2 right-2 text-white w-4 h-4" />}
+              </div>
+              <div className="p-4 flex justify-between text-sm text-gray-500">
+                <span>{item.lastUpdate}</span>
+                <span className="font-bold text-blue-600">{item.count} 筆</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+
+      const PhotosView = () => (
+        <div className="p-4 overflow-y-auto max-h-full">
+          <div className="flex justify-between items-center mb-6">
+            <button onClick={() => setView('years')} className="flex items-center gap-2 text-gray-600"><ArrowLeft className="w-5 h-5"/> 返回</button>
+            <button onClick={() => setSortOrder(s => s === 'asc' ? 'desc' : 'asc')} className="text-sm bg-white text-black border px-3 py-1 rounded">
+              時間 {sortOrder === 'asc' ? '舊→新' : '新→舊'}
+            </button>
+          </div>
+          <div className="columns-2 sm:columns-3 md:columns-4 lg:columns-5 gap-4">
+            {sortedPhotos.map((p, i) => (
+              <div key={p.id} onClick={() => setLightboxPhoto(p)} className="mb-4 break-inside-avoid relative group cursor-zoom-in">
+                <img src={p.url} className="w-full rounded-lg shadow-sm" />
+                {p.type.includes('video') && <Play className="absolute inset-0 m-auto text-white w-10 h-10 opacity-80" />}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+
+      const Lightbox = () => {
+        if (!lightboxPhoto) return null;
+        const idx = sortedPhotos.findIndex(p => p.id === lightboxPhoto.id);
+        return (
+          <div className="fixed inset-0 z-[100] bg-black flex flex-col">
+            <div className="p-4 flex justify-between text-white items-center">
+              <span>{lightboxPhoto.name} ({idx + 1}/{sortedPhotos.length})</span>
+              <div className="flex gap-4 items-center">
+                <select onChange={e => setSlideSpeed(Number(e.target.value))} value={slideSpeed} className="bg-white/10 text-xs p-1 rounded text-white">
+                  <option value="5000">慢</option><option value="3000">中</option><option value="1000">快</option>
+                </select>
+                <button onClick={toggleMusic}>{isMusicPlaying ? <Pause className="w-5 h-5"/> : <Music className="w-5 h-5"/>}</button>
+                <button onClick={() => setIsPlaying(!isPlaying)}>{isPlaying ? <Pause className="w-5 h-5"/> : <Play className="w-5 h-5"/>}</button>
+                <button onClick={() => { setLightboxPhoto(null); setIsPlaying(false); }}><X className="w-6 h-6"/></button>
+              </div>
+            </div>
+            <div className="flex-1 flex items-center justify-center p-4">
+              {lightboxPhoto.type.includes('video') ? (
+                <iframe src={`https://drive.google.com/file/d/${lightboxPhoto.id}/preview`} className="w-full h-full max-w-4xl border-0" allow="autoplay"></iframe>
+              ) : (
+                <img src={lightboxPhoto.url.replace('=s800', '=s0')} className="max-w-full max-h-full object-contain" />
+              )}
+            </div>
+            <audio ref={audioRef} src={dynamicConfig.musicUrl} loop crossOrigin="anonymous" className="hidden" />
+          </div>
+        );
+      };
+
+      return (
+        <div className="min-h-screen bg-slate-900 flex flex-col items-center">
+          <div className="w-full max-w-7xl flex-1 flex flex-col p-4 bg-slate-50 text-slate-800 shadow-xl overflow-hidden h-screen">
+            <header className="flex justify-between items-center py-4 border-b mb-6 shrink-0">
+              <h1 className="text-2xl font-bold text-blue-600">{APP_CONFIG.appTitle}</h1>
+              {loading && <RefreshCw className="animate-spin text-gray-400 w-5 h-5" />}
+            </header>
+            <main className="flex-1 overflow-hidden">
+              {view === 'years' ? <YearsView /> : <PhotosView />}
+            </main>
+            <footer className="py-4 border-t flex justify-between items-center text-gray-400 text-xs shrink-0">
+              <span>© {new Date().getFullYear()} {APP_CONFIG.appTitle}</span>
+              <button onClick={handleReverseBackup} className="flex items-center gap-1 hover:text-blue-500"><Save className="w-3 h-3"/> 原始碼備份</button>
+            </footer>
+          </div>
+          <Lightbox />
+          {passwordPrompt.isOpen && (
+            <div className="fixed inset-0 z-[200] bg-black/60 flex items-center justify-center p-4">
+              <div className="bg-white p-6 rounded-xl w-full max-w-xs text-center text-black">
+                <Lock className="mx-auto mb-4 text-blue-500 w-8 h-8" />
+                <h3 className="font-bold mb-4">輸入相簿密碼</h3>
+                <input type="password" value={passwordPrompt.input} onChange={e => setPasswordPrompt(p => ({...p, input: e.target.value}))} className="w-full border p-2 rounded mb-4 text-center" />
+                <div className="flex gap-2">
+                  <button onClick={() => setPasswordPrompt({isOpen: false})} className="flex-1 bg-gray-100 p-2 rounded">取消</button>
+                  <button onClick={() => {
+                    if (passwordPrompt.input === passwordPrompt.targetYear.password) {
+                      loadPhotos(passwordPrompt.targetYear, passwordPrompt.input);
+                      setPasswordPrompt({isOpen: false});
+                    } else alert("密碼錯誤");
+                  }} className="flex-1 bg-blue-600 text-white p-2 rounded">確認</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
