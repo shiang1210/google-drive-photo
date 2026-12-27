@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>豐裡小學堂相簿</title>
-  
+
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.8/babel.min.js"></script>
-  
+
   <style>
     body { margin: 0; padding: 0; background-color: #0f172a; }
   </style>
@@ -18,7 +18,7 @@
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useEffect, useMemo, useRef } = React;
+    const { useState, useEffect, useMemo, useRef, useCallback } = React;
 
     const IconWrapper = ({ children, className = "w-6 h-6" }) => (
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
@@ -36,13 +36,69 @@
     const Save = (props) => <IconWrapper {...props}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></IconWrapper>;
 
     const APP_CONFIG = {
-      apiUrl: "https://script.google.com/macros/s/AKfycbz2OfghNP2Y_Ew3XoohyrPB-s2MDvgbg3AftB0lP4MOvFfSd4C1XSa4OepEzS-kds0rEw/exec", 
-      apiToken: "8652183", 
-      appTitle: "豐裡小學堂相簿"
+      apiUrl: "https://script.google.com/macros/s/AKfycbz2OfghNP2Y_Ew3XoohyrPB-s2MDvgbg3AftB0lP4MOvFfSd4C1XSa4OepEzS-kds0rEw/exec",
+      apiToken: "8652183",
+      appTitle: "豐裡小學堂相簿",
+      version: "1.1.0",
+      cacheTtlMs: 5 * 60 * 1000,
+      pageSize: 30
     };
 
+    const toThumbUrl = (url, size = "s400") => {
+      if (!url) return "";
+      if (/=s\d+/.test(url)) return url.replace(/=s\d+/, `=${size}`);
+      return url;
+    };
+
+    const readCache = (key) => {
+      try {
+        const raw = sessionStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Date.now() - parsed.ts > APP_CONFIG.cacheTtlMs) return null;
+        return parsed.data;
+      } catch {
+        return null;
+      }
+    };
+
+    const writeCache = (key, data) => {
+      try {
+        sessionStorage.setItem(key, JSON.stringify({ ts: Date.now(), data }));
+      } catch {
+        // Ignore storage quota errors
+      }
+    };
+
+    const PhotoCard = React.memo(({ photo, onClick }) => {
+      const [loaded, setLoaded] = useState(false);
+      return (
+        <div
+          onClick={() => onClick(photo)}
+          className="aspect-[4/3] w-full rounded-xl overflow-hidden bg-slate-200 relative group cursor-zoom-in shadow-sm border border-slate-200/80"
+        >
+          {!loaded && (
+            <div className="absolute inset-0 bg-slate-200 animate-pulse" />
+          )}
+          <img
+            src={toThumbUrl(photo.url, "s400")}
+            alt={photo.name || ""}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            className={`w-full h-full object-cover transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+          />
+          {photo.type && photo.type.includes("video") && (
+            <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+              <Play className="text-white w-10 h-10 drop-shadow" />
+            </div>
+          )}
+        </div>
+      );
+    });
+
     function App() {
-      const [view, setView] = useState('years'); 
+      const [view, setView] = useState("years");
       const [yearsData, setYearsData] = useState([]);
       const [photosData, setPhotosData] = useState([]);
       const [currentYear, setCurrentYear] = useState(null);
@@ -50,26 +106,30 @@
       const [error, setError] = useState(null);
       const [lightboxPhoto, setLightboxPhoto] = useState(null);
       const [dynamicConfig, setDynamicConfig] = useState({ musicUrl: "" });
-      
+
       const [isPlaying, setIsPlaying] = useState(false);
       const [slideSpeed, setSlideSpeed] = useState(3000);
       const [isMusicPlaying, setIsMusicPlaying] = useState(false);
       const audioRef = useRef(null);
 
-      const [sortOrder, setSortOrder] = useState("asc");
+      // 預設排序改為「從新到舊」
+      const [sortOrder, setSortOrder] = useState("desc");
+      const [visibleCount, setVisibleCount] = useState(APP_CONFIG.pageSize);
+      const loadMoreRef = useRef(null);
       const [passwordPrompt, setPasswordPrompt] = useState({ isOpen: false, targetYear: null, input: "", error: "" });
 
       useEffect(() => {
-        if (APP_CONFIG.apiUrl.startsWith('https')) fetchInitData();
+        if (APP_CONFIG.apiUrl.startsWith("https")) fetchInitData(false);
       }, []);
 
       const fetchAPI = async (action, params = {}) => {
         setLoading(true);
+        setError(null);
         try {
           const q = new URLSearchParams({ action, token: APP_CONFIG.apiToken, ...params });
           const res = await fetch(`${APP_CONFIG.apiUrl}?${q}`);
           const json = await res.json();
-          if (json.status === 'error') throw new Error(json.message);
+          if (json.status === "error") throw new Error(json.message);
           return json.data;
         } catch (err) {
           setError(err.message);
@@ -79,31 +139,52 @@
         }
       };
 
-      const fetchInitData = async () => {
-        const data = await fetchAPI('getInitData');
+      const fetchInitData = async (forceRefresh = false) => {
+        const cacheKey = "flps_photo_init_v1";
+        if (!forceRefresh) {
+          const cached = readCache(cacheKey);
+          if (cached) {
+            setYearsData(cached.years || []);
+            setDynamicConfig({ musicUrl: cached.config?.musicUrl || "" });
+            return;
+          }
+        }
+        const data = await fetchAPI("getInitData");
         if (data) {
-          setYearsData(data.years);
-          setDynamicConfig({ musicUrl: data.config.musicUrl });
+          writeCache(cacheKey, data);
+          setYearsData(data.years || []);
+          setDynamicConfig({ musicUrl: data.config?.musicUrl || "" });
         }
       };
 
-      const loadPhotos = async (year, password = "") => {
+      const loadPhotos = async (year, password = "", forceRefresh = false) => {
         setCurrentYear(year);
-        const data = await fetchAPI('getPhotos', { year: year.year, password });
+        setVisibleCount(APP_CONFIG.pageSize);
+        const cacheKey = `flps_photo_year_${year.year}_v1`;
+        if (!forceRefresh && !password) {
+          const cached = readCache(cacheKey);
+          if (cached) {
+            setPhotosData(cached);
+            setView("photos");
+            return;
+          }
+        }
+        const data = await fetchAPI("getPhotos", { year: year.year, password });
         if (data) {
-          const all = data.flatMap(a => a.photos.map(p => ({ ...p, albumName: a.name })));
+          const all = data.flatMap((a) => a.photos.map((p) => ({ ...p, albumName: a.name })));
+          if (!password) writeCache(cacheKey, all);
           setPhotosData(all);
-          setView('photos');
+          setView("photos");
         }
       };
 
       const handleReverseBackup = async () => {
         const res = await fetch(APP_CONFIG.apiUrl, {
-          method: 'POST',
-          body: JSON.stringify({ action: 'backupCode', token: APP_CONFIG.apiToken, sourceCode: document.documentElement.outerHTML })
+          method: "POST",
+          body: JSON.stringify({ action: "backupCode", token: APP_CONFIG.apiToken, sourceCode: document.documentElement.outerHTML })
         });
         const json = await res.json();
-        alert(json.status === 'success' ? "備份成功" : "失敗");
+        alert(json.status === "success" ? "備份成功" : "失敗");
       };
 
       const toggleMusic = () => {
@@ -118,17 +199,40 @@
 
       const sortedPhotos = useMemo(() => {
         return [...photosData].sort((a, b) => {
-          const tA = new Date(a.timestamp).getTime();
-          const tB = new Date(b.timestamp).getTime();
-          return sortOrder === 'asc' ? tA - tB : tB - tA;
+          const tA = new Date(a.timestamp).getTime() || 0;
+          const tB = new Date(b.timestamp).getTime() || 0;
+          if (tA === tB) return (a.id || "").localeCompare(b.id || "");
+          return sortOrder === "asc" ? tA - tB : tB - tA;
         });
       }, [photosData, sortOrder]);
 
+      const visiblePhotos = useMemo(
+        () => sortedPhotos.slice(0, visibleCount),
+        [sortedPhotos, visibleCount]
+      );
+
+      // 捲動到底部自動載入下一批 30 張，避免一次擠爆網路
+      useEffect(() => {
+        if (view !== "photos" || visibleCount >= sortedPhotos.length) return;
+        const target = loadMoreRef.current;
+        if (!target || typeof IntersectionObserver === "undefined") return;
+        const obs = new IntersectionObserver(
+          (entries) => {
+            if (entries[0].isIntersecting) {
+              setVisibleCount((prev) => Math.min(prev + APP_CONFIG.pageSize, sortedPhotos.length));
+            }
+          },
+          { rootMargin: "320px" }
+        );
+        obs.observe(target);
+        return () => obs.disconnect();
+      }, [view, visibleCount, sortedPhotos.length]);
+
       useEffect(() => {
         let t;
-        if (isPlaying && lightboxPhoto && !lightboxPhoto.type.includes('video')) {
+        if (isPlaying && lightboxPhoto && !lightboxPhoto.type.includes("video")) {
           t = setInterval(() => {
-            const idx = sortedPhotos.findIndex(p => p.id === lightboxPhoto.id);
+            const idx = sortedPhotos.findIndex((p) => p.id === lightboxPhoto.id);
             if (idx < sortedPhotos.length - 1) setLightboxPhoto(sortedPhotos[idx + 1]);
             else setIsPlaying(false);
           }, slideSpeed);
@@ -136,12 +240,27 @@
         return () => clearInterval(t);
       }, [isPlaying, lightboxPhoto, slideSpeed, sortedPhotos]);
 
+      const handleOpenPhoto = useCallback((photo) => setLightboxPhoto(photo), []);
+
       const YearsView = () => (
-        <div className="p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
-          {yearsData.map(item => (
-            <div key={item.year} onClick={() => item.password ? setPasswordPrompt({ isOpen: true, targetYear: item, input: "", error: "" }) : loadPhotos(item)} className="bg-white rounded-xl shadow cursor-pointer overflow-hidden border">
-              <div className="aspect-video bg-gray-200 relative">
-                <img src={item.cover} className="w-full h-full object-cover" />
+        <div className="p-2 sm:p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-5">
+          {loading && yearsData.length === 0 && Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="bg-white rounded-xl shadow overflow-hidden border">
+              <div className="aspect-video bg-slate-200 animate-pulse" />
+              <div className="p-4 flex justify-between">
+                <div className="h-4 w-24 bg-slate-200 rounded animate-pulse" />
+                <div className="h-4 w-12 bg-slate-200 rounded animate-pulse" />
+              </div>
+            </div>
+          ))}
+          {yearsData.map((item) => (
+            <div
+              key={item.year}
+              onClick={() => item.password ? setPasswordPrompt({ isOpen: true, targetYear: item, input: "", error: "" }) : loadPhotos(item)}
+              className="bg-white rounded-xl shadow cursor-pointer overflow-hidden border hover:shadow-md transition-shadow"
+            >
+              <div className="aspect-video bg-slate-200 relative">
+                <img src={toThumbUrl(item.cover, "s480")} alt={item.year} loading="lazy" decoding="async" className="w-full h-full object-cover" />
                 <div className="absolute inset-0 bg-black/30 flex items-end p-4">
                   <h3 className="text-white text-2xl font-bold">{item.year}</h3>
                 </div>
@@ -157,45 +276,78 @@
       );
 
       const PhotosView = () => (
-        <div className="p-4">
-          <div className="flex justify-between items-center mb-6">
-            <button onClick={() => setView('years')} className="flex items-center gap-2 text-gray-600"><ArrowLeft className="w-5 h-5"/> 返回</button>
-            <button onClick={() => setSortOrder(s => s === 'asc' ? 'desc' : 'asc')} className="text-sm bg-white text-black border px-3 py-1 rounded">
-              時間 {sortOrder === 'asc' ? '舊→新' : '新→舊'}
+        <div className="p-2 sm:p-4">
+          <div className="flex flex-wrap justify-between items-center gap-3 mb-5">
+            <div className="flex items-center gap-3">
+              <button onClick={() => setView("years")} className="flex items-center gap-1.5 text-slate-700 font-medium hover:text-blue-600">
+                <ArrowLeft className="w-5 h-5" /> 返回
+              </button>
+              {currentYear && (
+                <span className="text-sm font-semibold text-slate-500">
+                  {currentYear.year}（共 {sortedPhotos.length} 筆）
+                </span>
+              )}
+            </div>
+            <button
+              onClick={() => {
+                setSortOrder((s) => (s === "desc" ? "asc" : "desc"));
+                setVisibleCount(APP_CONFIG.pageSize);
+              }}
+              className="text-sm bg-white text-slate-800 border border-slate-300 px-3 py-1.5 rounded-lg shadow-sm font-medium hover:bg-slate-100"
+            >
+              時間：{sortOrder === "desc" ? "新 → 舊" : "舊 → 新"}
             </button>
           </div>
-          <div className="columns-2 sm:columns-3 md:columns-4 lg:columns-5 gap-4">
-            {sortedPhotos.map((p, i) => (
-              <div key={p.id} onClick={() => setLightboxPhoto(p)} className="mb-4 break-inside-avoid relative group cursor-zoom-in">
-                <img src={p.url} className="w-full rounded-lg shadow-sm" />
-                {p.type.includes('video') && <Play className="absolute inset-0 m-auto text-white w-10 h-10 opacity-80" />}
+
+          {loading && photosData.length === 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+              {Array.from({ length: 10 }).map((_, i) => (
+                <div key={i} className="aspect-[4/3] rounded-xl bg-slate-200 animate-pulse" />
+              ))}
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                {visiblePhotos.map((p) => (
+                  <PhotoCard key={p.id} photo={p} onClick={handleOpenPhoto} />
+                ))}
               </div>
-            ))}
-          </div>
+              {visibleCount < sortedPhotos.length && (
+                <div ref={loadMoreRef} className="mt-6 flex justify-center">
+                  <button
+                    onClick={() => setVisibleCount((prev) => Math.min(prev + APP_CONFIG.pageSize, sortedPhotos.length))}
+                    className="px-5 py-2.5 rounded-xl bg-blue-600 text-white text-sm font-semibold shadow hover:bg-blue-700"
+                  >
+                    載入更多照片（已顯示 {visibleCount} / {sortedPhotos.length}）
+                  </button>
+                </div>
+              )}
+            </>
+          )}
         </div>
       );
 
       const Lightbox = () => {
         if (!lightboxPhoto) return null;
-        const idx = sortedPhotos.findIndex(p => p.id === lightboxPhoto.id);
+        const idx = sortedPhotos.findIndex((p) => p.id === lightboxPhoto.id);
         return (
           <div className="fixed inset-0 z-[100] bg-black flex flex-col">
             <div className="p-4 flex justify-between text-white items-center">
-              <span>{lightboxPhoto.name} ({idx + 1}/{sortedPhotos.length})</span>
-              <div className="flex gap-4 items-center">
-                <select onChange={e => setSlideSpeed(Number(e.target.value))} value={slideSpeed} className="bg-white/10 text-xs p-1 rounded text-white">
+              <span className="truncate pr-3 text-sm">{lightboxPhoto.name} ({idx + 1}/{sortedPhotos.length})</span>
+              <div className="flex gap-4 items-center shrink-0">
+                <select onChange={(e) => setSlideSpeed(Number(e.target.value))} value={slideSpeed} className="bg-white/10 text-xs p-1 rounded text-white">
                   <option value="5000">慢</option><option value="3000">中</option><option value="1000">快</option>
                 </select>
-                <button onClick={toggleMusic}>{isMusicPlaying ? <Pause className="w-5 h-5"/> : <Music className="w-5 h-5"/>}</button>
-                <button onClick={() => setIsPlaying(!isPlaying)}>{isPlaying ? <Pause className="w-5 h-5"/> : <Play className="w-5 h-5"/>}</button>
-                <button onClick={() => { setLightboxPhoto(null); setIsPlaying(false); }}><X className="w-6 h-6"/></button>
+                <button onClick={toggleMusic}>{isMusicPlaying ? <Pause className="w-5 h-5" /> : <Music className="w-5 h-5" />}</button>
+                <button onClick={() => setIsPlaying(!isPlaying)}>{isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5" />}</button>
+                <button onClick={() => { setLightboxPhoto(null); setIsPlaying(false); }}><X className="w-6 h-6" /></button>
               </div>
             </div>
             <div className="flex-1 flex items-center justify-center p-4">
-              {lightboxPhoto.type.includes('video') ? (
+              {lightboxPhoto.type.includes("video") ? (
                 <iframe src={`https://drive.google.com/file/d/${lightboxPhoto.id}/preview`} className="w-full h-full max-w-4xl border-0" allow="autoplay"></iframe>
               ) : (
-                <img src={lightboxPhoto.url.replace('=s800', '=s0')} className="max-w-full max-h-full object-contain" />
+                <img src={toThumbUrl(lightboxPhoto.url, "s0")} alt={lightboxPhoto.name || ""} className="max-w-full max-h-full object-contain" />
               )}
             </div>
             <audio ref={audioRef} src={dynamicConfig.musicUrl} loop crossOrigin="anonymous" className="hidden" />
@@ -206,16 +358,31 @@
       return (
         <div className="min-h-screen bg-slate-900 flex justify-center">
           <div className="w-full max-w-7xl flex flex-col p-4 bg-slate-50 text-slate-800 shadow-xl min-h-screen">
-            <header className="flex justify-between items-center py-4 border-b mb-6 shrink-0">
-              <h1 className="text-2xl font-bold text-blue-600">{APP_CONFIG.appTitle}</h1>
-              {loading && <RefreshCw className="animate-spin text-gray-400 w-5 h-5" />}
+            <header className="flex justify-between items-center py-3 border-b mb-5 shrink-0">
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl sm:text-2xl font-bold text-blue-600">{APP_CONFIG.appTitle}</h1>
+                <span className="text-[11px] px-2 py-0.5 rounded-full bg-blue-50 text-blue-600 font-semibold">v{APP_CONFIG.version}</span>
+              </div>
+              <button
+                onClick={() => view === "years" ? fetchInitData(true) : (currentYear && loadPhotos(currentYear, "", true))}
+                title="重新整理最新照片"
+                className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-blue-600 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-blue-500" : ""}`} />
+                <span>{loading ? "讀取中" : "更新"}</span>
+              </button>
             </header>
+            {error && (
+              <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+                讀取相簿時發生錯誤：{error}
+              </div>
+            )}
             <main className="flex-1">
-              {view === 'years' ? <YearsView /> : <PhotosView />}
+              {view === "years" ? <YearsView /> : <PhotosView />}
             </main>
             <footer className="py-4 border-t flex justify-between items-center text-gray-400 text-xs shrink-0 mt-6">
               <span>© {new Date().getFullYear()} {APP_CONFIG.appTitle}</span>
-              <button onClick={handleReverseBackup} className="flex items-center gap-1 hover:text-blue-500"><Save className="w-3 h-3"/> 原始碼備份</button>
+              <button onClick={handleReverseBackup} className="flex items-center gap-1 hover:text-blue-500"><Save className="w-3 h-3" /> 原始碼備份</button>
             </footer>
           </div>
           <Lightbox />
@@ -224,13 +391,13 @@
               <div className="bg-white p-6 rounded-xl w-full max-w-xs text-center text-black">
                 <Lock className="mx-auto mb-4 text-blue-500 w-8 h-8" />
                 <h3 className="font-bold mb-4">輸入相簿密碼</h3>
-                <input type="password" value={passwordPrompt.input} onChange={e => setPasswordPrompt(p => ({...p, input: e.target.value}))} className="w-full border p-2 rounded mb-4 text-center" />
+                <input type="password" value={passwordPrompt.input} onChange={(e) => setPasswordPrompt((p) => ({ ...p, input: e.target.value }))} className="w-full border p-2 rounded mb-4 text-center" />
                 <div className="flex gap-2">
-                  <button onClick={() => setPasswordPrompt({isOpen: false})} className="flex-1 bg-gray-100 p-2 rounded">取消</button>
+                  <button onClick={() => setPasswordPrompt({ isOpen: false })} className="flex-1 bg-gray-100 p-2 rounded">取消</button>
                   <button onClick={() => {
                     if (passwordPrompt.input === passwordPrompt.targetYear.password) {
                       loadPhotos(passwordPrompt.targetYear, passwordPrompt.input);
-                      setPasswordPrompt({isOpen: false});
+                      setPasswordPrompt({ isOpen: false });
                     } else alert("密碼錯誤");
                   }} className="flex-1 bg-blue-600 text-white p-2 rounded">確認</button>
                 </div>
@@ -241,7 +408,7 @@
       );
     }
 
-    const root = ReactDOM.createRoot(document.getElementById('root'));
+    const root = ReactDOM.createRoot(document.getElementById("root"));
     root.render(<App />);
   </script>
 </body>
